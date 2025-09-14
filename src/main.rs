@@ -3,11 +3,23 @@ use std::io;
 use std::process;
 
 fn match_pattern(input_line: &str, pattern: &str) -> bool {
-    if pattern.chars().count() == 1 {
-        return input_line.contains(pattern);
-    } else {
+    if pattern.chars().count() < 1 {
         panic!("Unhandled pattern: {}", pattern)
     }
+    let mut patterns = vec![];
+    if pattern.contains(r"\d") {
+        for i in 0..=9 {
+            patterns.push(pattern.replace(r"\d", &i.to_string()));
+        }
+    } else {
+        patterns.push(pattern.to_string());
+    }
+    for pattern in patterns {
+        if input_line.contains(&pattern) {
+            return true;
+        }
+    }
+    false
 }
 
 // Usage: echo <input_text> | your_program.sh -E <pattern>
