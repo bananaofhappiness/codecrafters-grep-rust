@@ -6,6 +6,7 @@ enum CharacterClass {
     Digit,
     Word,
     Char(char),
+    PositiveCharGroup(Vec<char>),
 }
 
 fn match_pattern(input_line: &str, pattern: &str) -> bool {
@@ -15,9 +16,9 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
     if pattern.chars().count() == 1 {
         return input_line.contains(pattern);
     }
-    let first_char = get_first_char_class(&pattern);
+    let char_class = get_next_char_class(&pattern);
     let mut chars = Vec::new();
-    match first_char {
+    match char_class {
         CharacterClass::Char(c) => chars.push(c),
         CharacterClass::Digit => chars.extend(b'0' as char..=b'9' as char),
         CharacterClass::Word => {
@@ -26,6 +27,7 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
             chars.extend(b'0' as char..=b'9' as char);
             chars.push(b'_' as char);
         }
+        CharacterClass::PositiveCharGroup(cs) => chars.extend(cs),
     }
 
     let matching_chars_indices: Vec<usize> = input_line
@@ -49,7 +51,7 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
     false
 }
 
-fn get_first_char_class(pattern: &str) -> CharacterClass {
+fn get_next_char_class(pattern: &str) -> CharacterClass {
     let mut iter = pattern.chars();
     let first = iter.next().unwrap();
     if first == '\\' {
@@ -59,6 +61,16 @@ fn get_first_char_class(pattern: &str) -> CharacterClass {
             'w' => return CharacterClass::Word,
             _ => panic!("Unhandled character class: {}", second),
         }
+    }
+    if first == '[' {
+        let mut chars = Vec::new();
+        for c in iter {
+            if c == ']' {
+                break;
+            }
+            chars.push(c);
+        }
+        return CharacterClass::PositiveCharGroup(chars);
     }
     CharacterClass::Char(first)
 }
