@@ -81,6 +81,10 @@ fn remove_first_char_class(pattern: &str) -> &str {
     if first == '\\' {
         return &pattern[2..];
     }
+    if first == '[' {
+        let i = iter.position(|c| c == ']').unwrap();
+        return &pattern[i + 2..];
+    }
     &pattern[1..]
 }
 
