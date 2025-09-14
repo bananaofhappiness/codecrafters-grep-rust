@@ -5,34 +5,6 @@
 [
   {
     "adapter": "CodeLLDB",
-    "label": "doctest option::Option<T>::unwrap_or",
-    "build": {
-      "label": "doctest option::Option<T>::unwrap_or",
-      "command": "cargo",
-      "args": [
-        "test",
-        "--doc",
-        "--no-run",
-        "--",
-        "'option::Option<T>::unwrap_or'",
-        "--show-output"
-      ],
-      "env": {},
-      "cwd": "/home/egor/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src",
-      "use_new_terminal": false,
-      "allow_concurrent_runs": false,
-      "reveal": "always",
-      "reveal_target": "dock",
-      "hide": "never",
-      "tags": [],
-      "shell": "system",
-      "show_summary": false,
-      "show_command": false
-    },
-    "sourceLanguages": ["rust"]
-  },
-  {
-    "adapter": "CodeLLDB",
     "label": "run (CodeLLDB)",
     "request": "launch",
     "name": "run (CodeLLDB)",
@@ -41,7 +13,7 @@
       "args": ["build"]
     },
     "program": "/home/egor/programming/rust/codecrafters-grep-rust/target/debug/codecrafters-grep",
-    "args": ["-E", "[banana]"],
+    "args": ["-E", "[^abc]"],
     "cwd": "$ZED_WORKTREE_ROOT"
   }
 ]

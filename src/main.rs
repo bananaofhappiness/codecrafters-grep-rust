@@ -7,6 +7,7 @@ enum CharacterClass {
     Word,
     Char(char),
     PositiveCharGroup(Vec<char>),
+    NegativeCharGroup(Vec<char>),
 }
 
 fn match_pattern(input_line: &str, pattern: &str) -> bool {
@@ -18,6 +19,7 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
     }
     let char_class = get_next_char_class(&pattern);
     let mut chars = Vec::new();
+    let mut is_neg_char_group = false;
     match char_class {
         CharacterClass::Char(c) => chars.push(c),
         CharacterClass::Digit => chars.extend(b'0' as char..=b'9' as char),
@@ -28,11 +30,15 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
             chars.push(b'_' as char);
         }
         CharacterClass::PositiveCharGroup(cs) => chars.extend(cs),
+        CharacterClass::NegativeCharGroup(cs) => {
+            chars.extend(cs);
+            is_neg_char_group = true;
+        }
     }
 
     let matching_chars_indices: Vec<usize> = input_line
         .char_indices()
-        .filter(|(_, c)| chars.contains(c))
+        .filter(|(_, c)| chars.contains(c) ^ is_neg_char_group)
         .map(|(i, _)| i)
         .collect();
 
@@ -43,8 +49,7 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
     for matching_char_index in matching_chars_indices {
         let remaining_input = &input_line[matching_char_index + 1..];
         let remaining_pattern = remove_first_char_class(pattern);
-        let x = match_pattern(remaining_input, remaining_pattern);
-        if x {
+        if match_pattern(remaining_input, remaining_pattern) {
             return true;
         }
     }
@@ -69,6 +74,10 @@ fn get_next_char_class(pattern: &str) -> CharacterClass {
                 break;
             }
             chars.push(c);
+        }
+        if !chars.is_empty() && chars[0] == '^' {
+            chars.swap_remove(0);
+            return CharacterClass::NegativeCharGroup(chars);
         }
         return CharacterClass::PositiveCharGroup(chars);
     }
