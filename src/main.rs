@@ -64,6 +64,7 @@ fn get_next_char_class(pattern: &str) -> CharacterClass {
         match second {
             'd' => return CharacterClass::Digit,
             'w' => return CharacterClass::Word,
+            '\\' => return CharacterClass::Char('\\'),
             _ => panic!("Unhandled character class: {}", second),
         }
     }
