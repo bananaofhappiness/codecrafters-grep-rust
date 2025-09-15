@@ -2,26 +2,35 @@ use std::env;
 use std::io;
 use std::process;
 
+#[derive(Debug)]
 enum CharacterClass {
     Digit,
     Word,
     Char(char),
     PositiveCharGroup(Vec<char>),
     NegativeCharGroup(Vec<char>),
+    WithStartOfStringAnchor(char),
 }
 
-fn match_pattern(input_line: &str, pattern: &str) -> bool {
-    if pattern.chars().count() < 1 {
-        return input_line.contains(pattern);
-    }
-    if pattern.chars().count() == 1 {
-        return input_line.contains(pattern);
-    }
-    let char_class = get_next_char_class(&pattern);
+fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining: bool) -> bool {
+    let char_class = match pattern.iter().next() {
+        Some(char_class) => char_class,
+        None => return true,
+    };
     let mut chars = Vec::new();
     let mut is_neg_char_group = false;
+    if line_at_beggining {
+        match char_class {
+            CharacterClass::WithStartOfStringAnchor(c) => {
+                if input_line.starts_with(*c) {
+                    return true;
+                }
+            }
+            _ => (),
+        }
+    }
     match char_class {
-        CharacterClass::Char(c) => chars.push(c),
+        CharacterClass::Char(c) => chars.push(*c),
         CharacterClass::Digit => chars.extend(b'0' as char..=b'9' as char),
         CharacterClass::Word => {
             chars.extend(b'a' as char..=b'z' as char);
@@ -29,11 +38,12 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
             chars.extend(b'0' as char..=b'9' as char);
             chars.push(b'_' as char);
         }
-        CharacterClass::PositiveCharGroup(cs) => chars.extend(cs),
-        CharacterClass::NegativeCharGroup(cs) => {
-            chars.extend(cs);
+        CharacterClass::PositiveCharGroup(g) => chars.extend(g),
+        CharacterClass::NegativeCharGroup(g) => {
+            chars.extend(g);
             is_neg_char_group = true;
         }
+        CharacterClass::WithStartOfStringAnchor(c) => (),
     }
 
     let matching_chars_indices: Vec<usize> = input_line
@@ -48,54 +58,88 @@ fn match_pattern(input_line: &str, pattern: &str) -> bool {
 
     for matching_char_index in matching_chars_indices {
         let remaining_input = &input_line[matching_char_index + 1..];
-        let remaining_pattern = remove_first_char_class(pattern);
-        if match_pattern(remaining_input, remaining_pattern) {
+        let remaining_pattern = &pattern[1..];
+        if match_pattern(remaining_input, remaining_pattern, false) {
             return true;
         }
     }
     false
 }
 
-fn get_next_char_class(pattern: &str) -> CharacterClass {
-    let mut iter = pattern.chars();
-    let first = iter.next().unwrap();
-    if first == '\\' {
-        let second = iter.next().unwrap();
-        match second {
-            'd' => return CharacterClass::Digit,
-            'w' => return CharacterClass::Word,
-            '\\' => return CharacterClass::Char('\\'),
-            _ => panic!("Unhandled character class: {}", second),
-        }
-    }
-    if first == '[' {
-        let mut chars = Vec::new();
-        for c in iter {
-            if c == ']' {
-                break;
-            }
-            chars.push(c);
-        }
-        if !chars.is_empty() && chars[0] == '^' {
-            chars.swap_remove(0);
-            return CharacterClass::NegativeCharGroup(chars);
-        }
-        return CharacterClass::PositiveCharGroup(chars);
-    }
-    CharacterClass::Char(first)
-}
+fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
+    let iter = pattern.chars();
+    let chars: Vec<char> = iter.collect();
+    let mut classes_vec = Vec::new();
+    let mut group = Vec::new();
+    let mut prev = '\n';
+    let mut in_group = false;
+    let mut is_negative_group = false;
 
-fn remove_first_char_class(pattern: &str) -> &str {
-    let mut iter = pattern.chars();
-    let first = iter.next().unwrap();
-    if first == '\\' {
-        return &pattern[2..];
+    for c in chars {
+        if c == '\\' {
+            prev = c;
+            continue;
+        }
+        if prev == '\\' {
+            match c {
+                'd' => {
+                    prev = c;
+                    classes_vec.push(CharacterClass::Digit);
+                    continue;
+                }
+                'w' => {
+                    prev = c;
+                    classes_vec.push(CharacterClass::Word);
+                    continue;
+                }
+                '\\' => {
+                    prev = c;
+                    classes_vec.push(CharacterClass::Char('\\'));
+                    continue;
+                }
+                _ => panic!("Unhandled character class: {}", c),
+            }
+        }
+        if in_group {
+            if prev == '[' && c == '^' {
+                is_negative_group = true;
+                prev = c;
+                continue;
+            }
+            if c == ']' {
+                in_group = false;
+                let g = if is_negative_group {
+                    CharacterClass::NegativeCharGroup(group.clone())
+                } else {
+                    CharacterClass::PositiveCharGroup(group.clone())
+                };
+                classes_vec.push(g);
+                group.clear();
+                prev = c;
+                continue;
+            }
+            group.push(c);
+            prev = c;
+            continue;
+        }
+        if c == '[' {
+            in_group = true;
+            is_negative_group = false;
+            prev = c;
+            continue;
+        }
+        if c == '^' {
+            prev = c;
+            continue;
+        }
+        if prev == '^' {
+            classes_vec.push(CharacterClass::WithStartOfStringAnchor(c));
+            prev = c;
+            continue;
+        }
+        classes_vec.push(CharacterClass::Char(c));
     }
-    if first == '[' {
-        let i = iter.position(|c| c == ']').unwrap();
-        return &pattern[i + 2..];
-    }
-    &pattern[1..]
+    classes_vec
 }
 
 // Usage: echo <input_text> | your_program.sh -E <pattern>
@@ -106,13 +150,19 @@ fn main() {
     }
 
     let pattern = env::args().nth(2).unwrap();
-    let mut input_line = String::new();
+    let mut input_line = '\n'.to_string();
 
     io::stdin().read_line(&mut input_line).unwrap();
+    let lines = input_line.lines();
 
-    if match_pattern(&input_line, &pattern) {
-        process::exit(0)
-    } else {
-        process::exit(1)
+    let pattern = parse_pattern(&pattern);
+    // println!("{:?}", pattern);
+    for line in lines {
+        if match_pattern(&line, &pattern, true) {
+            process::exit(0)
+        } else {
+            continue;
+        }
     }
+    process::exit(1)
 }
