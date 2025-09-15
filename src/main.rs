@@ -10,6 +10,7 @@ enum CharacterClass {
     PositiveCharGroup(Vec<char>),
     NegativeCharGroup(Vec<char>),
     WithStartOfStringAnchor(char),
+    EndOfLine,
 }
 
 fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining: bool) -> bool {
@@ -44,6 +45,12 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
             is_neg_char_group = true;
         }
         CharacterClass::WithStartOfStringAnchor(c) => (),
+        CharacterClass::EndOfLine => {
+            if input_line.len() == 0 {
+                return true;
+            }
+            return false;
+        }
     }
 
     let matching_chars_indices: Vec<usize> = input_line
@@ -135,6 +142,10 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
         if prev == '^' {
             classes_vec.push(CharacterClass::WithStartOfStringAnchor(c));
             prev = c;
+            continue;
+        }
+        if c == '$' {
+            classes_vec.push(CharacterClass::EndOfLine);
             continue;
         }
         classes_vec.push(CharacterClass::Char(c));
