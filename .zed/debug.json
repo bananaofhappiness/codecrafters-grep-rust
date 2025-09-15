@@ -13,7 +13,7 @@
       "args": ["build"]
     },
     "program": "/home/egor/programming/rust/codecrafters-grep-rust/target/debug/codecrafters-grep",
-    "args": ["-E", "^log"],
+    "args": ["-E", "^pineapple$"],
     "cwd": "$ZED_WORKTREE_ROOT"
   }
 ]

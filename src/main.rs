@@ -24,7 +24,9 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
         match char_class {
             CharacterClass::WithStartOfStringAnchor(c) => {
                 if input_line.starts_with(*c) {
-                    return true;
+                    let remaining_input = &input_line[1..];
+                    let remaining_pattern = &pattern[1..];
+                    return match_pattern(remaining_input, remaining_pattern, false);
                 }
             }
             _ => (),
@@ -44,7 +46,7 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
             chars.extend(g);
             is_neg_char_group = true;
         }
-        CharacterClass::WithStartOfStringAnchor(c) => (),
+        CharacterClass::WithStartOfStringAnchor(_) => (),
         CharacterClass::EndOfLine => {
             if input_line.len() == 0 {
                 return true;
@@ -66,9 +68,7 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
     for matching_char_index in matching_chars_indices {
         let remaining_input = &input_line[matching_char_index + 1..];
         let remaining_pattern = &pattern[1..];
-        if match_pattern(remaining_input, remaining_pattern, false) {
-            return true;
-        }
+        return match_pattern(remaining_input, remaining_pattern, false);
     }
     false
 }
