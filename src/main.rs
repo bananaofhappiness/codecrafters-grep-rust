@@ -11,6 +11,17 @@ enum CharacterClass {
     NegativeCharGroup(Vec<char>),
     WithStartOfStringAnchor(char),
     EndOfLine,
+    RepeatOneOrMore(Box<CharacterClass>),
+}
+
+type Rule = (Option<char>, usize);
+
+struct Rules(Vec<Rule>);
+
+struct NFA {
+    rules: Rules,
+    current_states: Vec<usize>,
+    next_states: Vec<usize>,
 }
 
 fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining: bool) -> bool {
@@ -20,6 +31,7 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
     };
     let mut chars = Vec::new();
     let mut is_neg_char_group = false;
+    let mut repeat_one_or_more = false;
     if line_at_beggining {
         match char_class {
             CharacterClass::WithStartOfStringAnchor(c) => {
@@ -32,6 +44,13 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
             _ => (),
         }
     }
+    let char_class = match char_class {
+        CharacterClass::RepeatOneOrMore(c) => {
+            repeat_one_or_more = true;
+            &*c
+        }
+        _ => char_class,
+    };
     match char_class {
         CharacterClass::Char(c) => chars.push(*c),
         CharacterClass::Digit => chars.extend(b'0' as char..=b'9' as char),
@@ -53,6 +72,7 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
             }
             return false;
         }
+        CharacterClass::RepeatOneOrMore(_) => (),
     }
 
     let matching_chars_indices: Vec<usize> = input_line
@@ -61,14 +81,18 @@ fn match_pattern(input_line: &str, pattern: &[CharacterClass], line_at_beggining
         .map(|(i, _)| i)
         .collect();
 
-    if matching_chars_indices.is_empty() {
-        return false;
-    }
-
     for matching_char_index in matching_chars_indices {
         let remaining_input = &input_line[matching_char_index + 1..];
-        let remaining_pattern = &pattern[1..];
+        let remaining_pattern = if repeat_one_or_more {
+            &pattern
+        } else {
+            &pattern[1..]
+        };
         return match_pattern(remaining_input, remaining_pattern, false);
+    }
+    if repeat_one_or_more {
+        let remaining_pattern = &pattern[1..];
+        return match_pattern(input_line, remaining_pattern, false);
     }
     false
 }
@@ -148,6 +172,12 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
             classes_vec.push(CharacterClass::EndOfLine);
             continue;
         }
+        if c == '+' {
+            let cs = classes_vec.pop().unwrap();
+            classes_vec.push(CharacterClass::RepeatOneOrMore(Box::new(cs)));
+            prev = c;
+            continue;
+        }
         classes_vec.push(CharacterClass::Char(c));
     }
     classes_vec
@@ -161,14 +191,15 @@ fn main() {
     }
 
     let pattern = env::args().nth(2).unwrap();
-    let mut input_line = '\n'.to_string();
+    // let mut input_line = '\n'.to_string();
+    let mut input_line = String::new();
 
     io::stdin().read_line(&mut input_line).unwrap();
     let lines = input_line.lines();
 
     let pattern = parse_pattern(&pattern);
-    // println!("{:?}", pattern);
     for line in lines {
+        println!("{:?}", pattern);
         if match_pattern(&line, &pattern, true) {
             process::exit(0)
         } else {

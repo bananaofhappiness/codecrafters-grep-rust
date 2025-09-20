@@ -12,8 +12,8 @@
       "command": "cargo",
       "args": ["build"]
     },
-    "program": "/home/egor/programming/rust/codecrafters-grep-rust/target/debug/codecrafters-grep",
-    "args": ["-E", "^pineapple$"],
+    "program": "./target/debug/codecrafters-grep",
+    "args": ["-E", "cat"],
     "cwd": "$ZED_WORKTREE_ROOT"
   }
 ]
