@@ -13,7 +13,7 @@
       "args": ["build"]
     },
     "program": "./target/debug/codecrafters-grep",
-    "args": ["-E", "ca+at"],
+    "args": ["-E", "cat$"],
     "cwd": "$ZED_WORKTREE_ROOT"
   }
 ]

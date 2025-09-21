@@ -60,7 +60,7 @@ impl Nfa {
                 }
             }
         }
-        rules.push(vec![(None, 0)]);
+        // rules.push(vec![(None, 0)]);
         self.rules = rules;
     }
 
@@ -76,16 +76,24 @@ impl Nfa {
                 for r in &self.rules[*j] {
                     let cond = &r.0;
                     let state = r.1;
+                    if state >= self.rules.len() {
+                        return true;
+                    }
                     if let Some(cond) = cond {
                         if cond.check_condition(&c, i == 0 || i == len - 1) {
                             ns.push(state);
                         }
+                    } else {
+                        ns.push(state)
                     }
                 }
             }
             cs = self.epsilon_cloruse(ns);
+            // cs.clear();
+            // cs.append(&mut ns);
         }
-        return cs.contains(&0);
+        // return cs.contains(&0);
+        false
     }
 
     fn epsilon_cloruse(&self, mut ns: Vec<usize>) -> Vec<usize> {
