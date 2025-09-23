@@ -65,7 +65,7 @@ impl Nfa {
                     rules.push(vec![(Some(r.clone()), vec![i]), (None, vec![i + 1])]);
                 }
                 CharacterClass::Wildcard => {
-                    rules.push(vec![(Some(r.clone()), vec![i])]);
+                    rules.push(vec![(Some(r.clone()), vec![i + 1])]);
                 }
             }
         }
