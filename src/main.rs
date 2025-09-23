@@ -205,6 +205,12 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
             prev = c;
             continue;
         }
+        if c == '*' {
+            classes_vec.pop();
+            classes_vec.push(CharacterClass::Repeat(prev));
+            prev = c;
+            continue;
+        }
         classes_vec.push(CharacterClass::Char(c));
         prev = c;
     }
