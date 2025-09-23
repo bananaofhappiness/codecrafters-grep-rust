@@ -9,10 +9,10 @@ enum CharacterClass {
     Char(char),
     PositiveCharGroup(Vec<char>),
     NegativeCharGroup(Vec<char>),
-    WithStartOfStringAnchor(char),
-    WithEndOfLineAnchor(char),
-    Repeat(char),
-    Optional(char),
+    StartAnchor,
+    EndAnchor,
+    Repeat(Box<CharacterClass>),
+    Optional(Box<CharacterClass>),
     Wildcard,
 }
 
@@ -24,10 +24,10 @@ impl CharacterClass {
             CharacterClass::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
             CharacterClass::PositiveCharGroup(g) => g.contains(&c),
             CharacterClass::NegativeCharGroup(g) => !g.contains(&c),
-            CharacterClass::WithStartOfStringAnchor(ch) => ch == c && is_at_line_boundary,
-            CharacterClass::WithEndOfLineAnchor(ch) => ch == c && is_at_line_boundary,
-            CharacterClass::Repeat(ch) => c == ch,
-            CharacterClass::Optional(ch) => c == ch,
+            CharacterClass::StartAnchor => is_at_line_boundary,
+            CharacterClass::EndAnchor => is_at_line_boundary,
+            CharacterClass::Repeat(ch) => ch.check_condition(c, is_at_line_boundary),
+            CharacterClass::Optional(ch) => ch.check_condition(c, is_at_line_boundary),
             CharacterClass::Wildcard => true,
         }
     }
@@ -54,8 +54,8 @@ impl Nfa {
                 | CharacterClass::Word
                 | CharacterClass::NegativeCharGroup(_)
                 | CharacterClass::PositiveCharGroup(_)
-                | CharacterClass::WithEndOfLineAnchor(_)
-                | CharacterClass::WithStartOfStringAnchor(_) => {
+                | CharacterClass::EndAnchor
+                | CharacterClass::StartAnchor => {
                     rules.push(vec![(Some(r.clone()), vec![i + 1])]);
                 }
                 CharacterClass::Repeat(_) => {
@@ -200,13 +200,13 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
             continue;
         }
         if prev == '^' {
-            classes_vec.push(CharacterClass::WithStartOfStringAnchor(c));
+            classes_vec.push(CharacterClass::StartAnchor(c));
             prev = c;
             continue;
         }
         if c == '$' {
             classes_vec.pop();
-            classes_vec.push(CharacterClass::WithEndOfLineAnchor(prev));
+            classes_vec.push(CharacterClass::EndAnchor(prev));
             prev = c;
             continue;
         }
