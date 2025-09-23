@@ -13,6 +13,7 @@ enum CharacterClass {
     WithEndOfLineAnchor(char),
     Repeat(char),
     Optional(char),
+    Wildcard,
 }
 
 impl CharacterClass {
@@ -27,6 +28,7 @@ impl CharacterClass {
             CharacterClass::WithEndOfLineAnchor(ch) => ch == c && is_at_line_boundary,
             CharacterClass::Repeat(ch) => c == ch,
             CharacterClass::Optional(ch) => c == ch,
+            CharacterClass::Wildcard => true,
         }
     }
 }
@@ -61,6 +63,9 @@ impl Nfa {
                 }
                 CharacterClass::Optional(_) => {
                     rules.push(vec![(Some(r.clone()), vec![i]), (None, vec![i + 1])]);
+                }
+                CharacterClass::Wildcard => {
+                    rules.push(vec![(Some(r.clone()), vec![i])]);
                 }
             }
         }
@@ -219,6 +224,11 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
         if c == '?' {
             classes_vec.pop();
             classes_vec.push(CharacterClass::Optional(prev));
+            prev = c;
+            continue;
+        }
+        if c == '.' {
+            classes_vec.push(CharacterClass::Wildcard);
             prev = c;
             continue;
         }
