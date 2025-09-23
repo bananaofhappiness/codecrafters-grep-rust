@@ -10,7 +10,7 @@ enum CharacterClass {
     PositiveCharGroup(Vec<char>),
     NegativeCharGroup(Vec<char>),
     WithStartOfStringAnchor(char),
-    EndOfLine,
+    WithEndOfLineAnchor(char),
     Repeat(char),
 }
 
@@ -19,17 +19,17 @@ impl CharacterClass {
         match self {
             CharacterClass::Char(ch) => c == ch,
             CharacterClass::Digit => matches!(c, '0'..='9'),
-            CharacterClass::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9'),
+            CharacterClass::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
             CharacterClass::PositiveCharGroup(g) => g.contains(&c),
             CharacterClass::NegativeCharGroup(g) => !g.contains(&c),
             CharacterClass::WithStartOfStringAnchor(ch) => ch == c && is_at_line_boundary,
-            CharacterClass::EndOfLine => is_at_line_boundary,
+            CharacterClass::WithEndOfLineAnchor(ch) => ch == c && is_at_line_boundary,
             CharacterClass::Repeat(ch) => c == ch,
         }
     }
 }
 
-type Rule = Vec<(Option<CharacterClass>, usize)>;
+type Rule = Vec<(Option<CharacterClass>, Vec<usize>)>;
 type Rules = Vec<Rule>;
 
 struct Nfa {
@@ -50,13 +50,12 @@ impl Nfa {
                 | CharacterClass::Word
                 | CharacterClass::NegativeCharGroup(_)
                 | CharacterClass::PositiveCharGroup(_)
-                | CharacterClass::EndOfLine
+                | CharacterClass::WithEndOfLineAnchor(_)
                 | CharacterClass::WithStartOfStringAnchor(_) => {
-                    rules.push(vec![(Some(r.clone()), i + 1)])
+                    rules.push(vec![(Some(r.clone()), vec![i + 1])]);
                 }
                 CharacterClass::Repeat(_) => {
-                    let v = vec![(Some(r.clone()), i), (None, i + 1)];
-                    rules.push(v);
+                    rules.push(vec![(Some(r.clone()), vec![i]), (None, vec![i + 1])]);
                 }
             }
         }
@@ -64,53 +63,63 @@ impl Nfa {
         self.rules = rules;
     }
 
-    fn match_pattern(self, input_line: &str) -> bool {
-        let mut cs = vec![0; 1];
+    fn match_pattern(self, mut input_line: &str) -> bool {
+        input_line = input_line.trim();
+        let mut current_states = vec![0; 1];
         let len = input_line.len();
         for (i, c) in input_line.chars().enumerate() {
-            let mut ns = cs.clone();
-            for j in &cs {
+            current_states = match self.epsilon_cloruse(current_states) {
+                Some(current_states) => current_states,
+                None => return true,
+            };
+            if current_states.is_empty() {
+                current_states = vec![0];
+            }
+            // println!("-----------\nReading {c}");
+            // println!("Current states: {current_states:?}");
+            let mut next_states = Vec::new();
+            for j in &current_states {
                 if j >= &self.rules.len() {
                     return true;
                 }
                 for r in &self.rules[*j] {
                     let cond = &r.0;
-                    let state = r.1;
-                    if state >= self.rules.len() {
-                        return true;
-                    }
+                    let state = &r.1;
                     if let Some(cond) = cond {
                         if cond.check_condition(&c, i == 0 || i == len - 1) {
-                            ns.push(state);
+                            next_states.extend(state);
                         }
                     } else {
-                        ns.push(state)
+                        next_states.extend(state)
                     }
                 }
             }
-            cs = self.epsilon_cloruse(ns);
-            // cs.clear();
-            // cs.append(&mut ns);
+            // println!("Next states: {next_states:?}");
+            current_states = next_states;
         }
-        // return cs.contains(&0);
-        false
+        current_states.contains(&self.rules.len())
     }
 
-    fn epsilon_cloruse(&self, mut ns: Vec<usize>) -> Vec<usize> {
+    fn epsilon_cloruse(&self, mut vec: Vec<usize>) -> Option<Vec<usize>> {
         let mut x = Vec::new();
-        for s in &ns {
+        for s in &vec {
+            if *s >= self.rules.len() {
+                return None;
+            }
             self.rules[*s]
                 .iter()
-                .for_each(|r: &(Option<CharacterClass>, usize)| {
+                .for_each(|r: &(Option<CharacterClass>, Vec<usize>)| {
                     let cond = &r.0;
-                    let state = r.1;
+                    let state = &r.1;
                     if cond.is_none() {
-                        x.push(state);
+                        x.extend(state);
                     }
                 });
         }
-        ns.append(&mut x);
-        ns
+        vec.append(&mut x);
+        vec.sort_unstable();
+        vec.dedup();
+        Some(vec)
     }
 }
 
@@ -186,7 +195,9 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
             continue;
         }
         if c == '$' {
-            classes_vec.push(CharacterClass::EndOfLine);
+            classes_vec.pop();
+            classes_vec.push(CharacterClass::WithEndOfLineAnchor(prev));
+            prev = c;
             continue;
         }
         if c == '+' {
