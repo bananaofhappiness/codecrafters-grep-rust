@@ -7,8 +7,8 @@ enum CharacterClass {
     Digit,
     Word,
     Char(char),
-    PositiveCharGroup(Vec<char>),
-    NegativeCharGroup(Vec<char>),
+    PositiveCharGroup(Vec<CharacterClass>),
+    NegativeCharGroup(Vec<CharacterClass>),
     StartAnchor,
     EndAnchor,
     Repeat(Box<CharacterClass>),
@@ -17,18 +17,33 @@ enum CharacterClass {
 }
 
 impl CharacterClass {
-    fn check_condition(&self, c: &char, is_at_line_boundary: bool) -> bool {
+    fn check_condition(&self, c: &char) -> bool {
         match self {
             CharacterClass::Char(ch) => c == ch,
             CharacterClass::Digit => matches!(c, '0'..='9'),
             CharacterClass::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
-            CharacterClass::PositiveCharGroup(g) => g.contains(&c),
-            CharacterClass::NegativeCharGroup(g) => !g.contains(&c),
-            CharacterClass::StartAnchor => is_at_line_boundary,
-            CharacterClass::EndAnchor => is_at_line_boundary,
-            CharacterClass::Repeat(ch) => ch.check_condition(c, is_at_line_boundary),
-            CharacterClass::Optional(ch) => ch.check_condition(c, is_at_line_boundary),
+            CharacterClass::PositiveCharGroup(g) => {
+                for ch in g {
+                    if !ch.check_condition(c) {
+                        return false;
+                    }
+                }
+                true
+            }
+            CharacterClass::NegativeCharGroup(g) => {
+                for ch in g {
+                    if ch.check_condition(c) {
+                        return false;
+                    }
+                }
+                true
+            }
+            // CharacterClass::StartAnchor => is_at_start,
+            // CharacterClass::EndAnchor => is_at_end,
+            CharacterClass::Repeat(ch) => ch.check_condition(c),
+            CharacterClass::Optional(ch) => ch.check_condition(c),
             CharacterClass::Wildcard => true,
+            _ => unreachable!(),
         }
     }
 }
@@ -75,9 +90,13 @@ impl Nfa {
 
     fn match_pattern(self, mut input_line: &str) -> bool {
         input_line = input_line.trim();
+        let mut chars = input_line.chars();
         let mut current_states = vec![0; 1];
         let len = input_line.len();
-        for (i, c) in input_line.chars().enumerate() {
+        let mut i = 0;
+        while i <= len - 1 {
+            let c = chars.next().unwrap();
+            println!("------Reading {c}");
             current_states = match self.epsilon_cloruse(current_states) {
                 Some(current_states) => current_states,
                 None => return true,
@@ -85,8 +104,7 @@ impl Nfa {
             if current_states.is_empty() {
                 current_states = vec![0];
             }
-            // println!("-----------\nReading {c}");
-            // println!("Current states: {current_states:?}");
+            println!("Current states: {current_states:?}");
             let mut next_states = Vec::new();
             for j in &current_states {
                 if j >= &self.rules.len() {
@@ -96,17 +114,33 @@ impl Nfa {
                     let cond = &r.0;
                     let state = &r.1;
                     if let Some(cond) = cond {
-                        if cond.check_condition(&c, i == 0 || i == len - 1) {
-                            next_states.extend(state);
+                        match cond {
+                            CharacterClass::EndAnchor => {
+                                if i == len - 1 {
+                                    next_states.extend(state);
+                                }
+                            }
+                            CharacterClass::StartAnchor => {
+                                if i == 0 {
+                                    next_states.extend(state);
+                                }
+                            }
+                            _ => {
+                                if cond.check_condition(&c) {
+                                    next_states.extend(state);
+                                }
+                            }
                         }
                     } else {
                         next_states.extend(state)
                     }
                 }
             }
-            // println!("Next states: {next_states:?}");
+            println!("Next states: {next_states:?}");
             current_states = next_states;
+            i += 1;
         }
+
         current_states.contains(&self.rules.len())
     }
 
@@ -138,107 +172,89 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
     let chars: Vec<char> = iter.collect();
     let mut classes_vec = Vec::new();
     let mut group = Vec::new();
-    let mut prev = '\n';
+    let mut prev: char = '\0';
     let mut in_group = false;
     let mut is_negative_group = false;
 
     for c in chars {
-        if c == '\\' {
-            prev = c;
-            continue;
-        }
+        let mut ch;
         if prev == '\\' {
             match c {
                 'd' => {
-                    prev = c;
-                    classes_vec.push(CharacterClass::Digit);
-                    continue;
+                    ch = CharacterClass::Digit;
                 }
                 'w' => {
-                    prev = c;
-                    classes_vec.push(CharacterClass::Word);
-                    continue;
+                    ch = CharacterClass::Word;
                 }
-                '\\' => {
-                    prev = c;
-                    classes_vec.push(CharacterClass::Char('\\'));
-                    continue;
+                '\\' | '[' | ']' | '^' | '$' | '+' | '*' | '?' | '.' => {
+                    ch = CharacterClass::Char(c);
                 }
                 _ => panic!("Unhandled character class: {}", c),
             }
+            prev = c;
+            classes_vec.push(ch);
+            continue;
         }
-        if in_group {
-            if prev == '[' && c == '^' {
-                is_negative_group = true;
+        match c {
+            '\\' => {
                 prev = c;
                 continue;
             }
-            if c == ']' {
+            '[' => {
+                in_group = true;
+                is_negative_group = false;
+                prev = c;
+                continue;
+            }
+            ']' => {
                 in_group = false;
-                let g = if is_negative_group {
+                ch = if is_negative_group {
                     CharacterClass::NegativeCharGroup(group.clone())
                 } else {
                     CharacterClass::PositiveCharGroup(group.clone())
                 };
-                classes_vec.push(g);
                 group.clear();
+            }
+            '^' if in_group && prev == '[' => {
+                is_negative_group = true;
                 prev = c;
                 continue;
             }
-            group.push(c);
-            prev = c;
+            '^' => {
+                ch = CharacterClass::StartAnchor;
+            }
+            '$' => {
+                ch = CharacterClass::EndAnchor;
+            }
+            '+' => {
+                ch = classes_vec.last().unwrap().clone();
+                ch = CharacterClass::Repeat(Box::new(ch));
+            }
+            '*' => {
+                ch = classes_vec.pop().unwrap();
+                ch = CharacterClass::Repeat(Box::new(ch));
+            }
+            '?' => {
+                ch = classes_vec.pop().unwrap().clone();
+                ch = CharacterClass::Optional(Box::new(ch));
+            }
+            '.' => {
+                ch = CharacterClass::Wildcard;
+            }
+            _ => {
+                ch = CharacterClass::Char(c);
+            }
+        }
+        if in_group {
+            group.push(ch);
             continue;
         }
-        if c == '[' {
-            in_group = true;
-            is_negative_group = false;
-            prev = c;
-            continue;
-        }
-        if c == '^' {
-            prev = c;
-            continue;
-        }
-        if prev == '^' {
-            classes_vec.push(CharacterClass::StartAnchor(c));
-            prev = c;
-            continue;
-        }
-        if c == '$' {
-            classes_vec.pop();
-            classes_vec.push(CharacterClass::EndAnchor(prev));
-            prev = c;
-            continue;
-        }
-        if c == '+' {
-            classes_vec.push(CharacterClass::Repeat(prev));
-            prev = c;
-            continue;
-        }
-        if c == '*' {
-            classes_vec.pop();
-            classes_vec.push(CharacterClass::Repeat(prev));
-            prev = c;
-            continue;
-        }
-        if c == '?' {
-            classes_vec.pop();
-            classes_vec.push(CharacterClass::Optional(prev));
-            prev = c;
-            continue;
-        }
-        if c == '.' {
-            classes_vec.push(CharacterClass::Wildcard);
-            prev = c;
-            continue;
-        }
-        classes_vec.push(CharacterClass::Char(c));
         prev = c;
+        classes_vec.push(ch);
     }
     classes_vec
 }
 
-// Usage: echo <input_text> | your_program.sh -E <pattern>
 fn main() {
     if env::args().nth(1).unwrap() != "-E" {
         println!("Expected first argument to be '-E'");
@@ -254,7 +270,7 @@ fn main() {
     let pattern = parse_pattern(&pattern);
     let mut nfa = Nfa::new();
     nfa.make_rules(pattern);
-    // println!("{:?}", nfa.rules);
+    println!("{:?}", nfa.rules);
     if nfa.match_pattern(&input_line) {
         process::exit(0)
     }
