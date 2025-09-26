@@ -24,11 +24,11 @@ impl CharacterClass {
             CharacterClass::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
             CharacterClass::PositiveCharGroup(g) => {
                 for ch in g {
-                    if !ch.check_condition(c) {
-                        return false;
+                    if ch.check_condition(c) {
+                        return true;
                     }
                 }
-                true
+                false
             }
             CharacterClass::NegativeCharGroup(g) => {
                 for ch in g {
@@ -90,25 +90,24 @@ impl Nfa {
 
     fn match_pattern(self, mut input_line: &str) -> bool {
         input_line = input_line.trim();
-        let mut chars = input_line.chars();
+        let chars = input_line.chars();
         let mut current_states = vec![0; 1];
         let len = input_line.len();
-        let mut i = 0;
-        while i <= len - 1 {
-            let c = chars.next().unwrap();
-            println!("------Reading {c}");
-            current_states = match self.epsilon_cloruse(current_states) {
+        for (i, c) in chars.enumerate() {
+            // println!("------Reading {c}");
+            current_states = match self.epsilon_cloruse(current_states, i == 0, i == len - 1) {
                 Some(current_states) => current_states,
                 None => return true,
             };
             if current_states.is_empty() {
                 current_states = vec![0];
             }
-            println!("Current states: {current_states:?}");
+            // println!("Current states: {current_states:?}");
             let mut next_states = Vec::new();
             for j in &current_states {
                 if j >= &self.rules.len() {
-                    return true;
+                    // return true;
+                    break;
                 }
                 for r in &self.rules[*j] {
                     let cond = &r.0;
@@ -116,9 +115,10 @@ impl Nfa {
                     if let Some(cond) = cond {
                         match cond {
                             CharacterClass::EndAnchor => {
-                                if i == len - 1 {
-                                    next_states.extend(state);
-                                }
+                                // if we got in here in a for loop, it means that some character corresponds to
+                                // EndAnchor, if this is a case, then return false.
+                                // if it was really the end of the line, then it won't be accessed through the loop.
+                                return false;
                             }
                             CharacterClass::StartAnchor => {
                                 if i == 0 {
@@ -136,16 +136,24 @@ impl Nfa {
                     }
                 }
             }
-            println!("Next states: {next_states:?}");
+            // println!("Next states: {next_states:?}");
             current_states = next_states;
-            i += 1;
         }
-
+        current_states = match self.epsilon_cloruse(current_states, false, true) {
+            Some(current_states) => current_states,
+            None => return true,
+        };
         current_states.contains(&self.rules.len())
     }
 
-    fn epsilon_cloruse(&self, mut vec: Vec<usize>) -> Option<Vec<usize>> {
-        let mut x = Vec::new();
+    fn epsilon_cloruse(
+        &self,
+        mut vec: Vec<usize>,
+        at_start: bool,
+        at_end: bool,
+    ) -> Option<Vec<usize>> {
+        let mut x = vec.clone();
+        // println!("{x:?}");
         for s in &vec {
             if *s >= self.rules.len() {
                 return None;
@@ -155,12 +163,24 @@ impl Nfa {
                 .for_each(|r: &(Option<CharacterClass>, Vec<usize>)| {
                     let cond = &r.0;
                     let state = &r.1;
-                    if cond.is_none() {
-                        x.extend(state);
+                    match cond {
+                        None => x.extend(state),
+                        Some(CharacterClass::StartAnchor) if at_start => {
+                            x.extend(state);
+                            let index = x.iter().position(|x| x == s).unwrap();
+                            x.remove(index);
+                        }
+                        Some(CharacterClass::EndAnchor) if at_end => {
+                            x.extend(state);
+                            let index = x.iter().position(|x| x == s).unwrap();
+                            x.remove(index);
+                        }
+                        _ => (),
                     }
                 });
         }
-        vec.append(&mut x);
+        // vec.append(&mut x);
+        vec = x;
         vec.sort_unstable();
         vec.dedup();
         Some(vec)
@@ -270,7 +290,7 @@ fn main() {
     let pattern = parse_pattern(&pattern);
     let mut nfa = Nfa::new();
     nfa.make_rules(pattern);
-    println!("{:?}", nfa.rules);
+    // println!("{:?}", nfa.rules);
     if nfa.match_pattern(&input_line) {
         process::exit(0)
     }
