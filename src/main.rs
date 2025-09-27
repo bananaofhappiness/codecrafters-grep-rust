@@ -3,26 +3,28 @@ use std::io;
 use std::process;
 
 #[derive(Debug, Clone)]
-enum CharacterClass {
+enum Token {
     Digit,
     Word,
     Char(char),
-    PositiveCharGroup(Vec<CharacterClass>),
-    NegativeCharGroup(Vec<CharacterClass>),
+    PositiveCharGroup(Vec<Token>),
+    NegativeCharGroup(Vec<Token>),
     StartAnchor,
     EndAnchor,
-    Repeat(Box<CharacterClass>),
-    Optional(Box<CharacterClass>),
+    Repeat(Box<Token>),
+    Optional(Box<Token>),
     Wildcard,
+    Alternation(Vec<Token>),
+    CapturingGroup(Vec<Token>),
 }
 
-impl CharacterClass {
+impl Token {
     fn check_condition(&self, c: &char) -> bool {
         match self {
-            CharacterClass::Char(ch) => c == ch,
-            CharacterClass::Digit => matches!(c, '0'..='9'),
-            CharacterClass::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
-            CharacterClass::PositiveCharGroup(g) => {
+            Token::Char(ch) => c == ch,
+            Token::Digit => matches!(c, '0'..='9'),
+            Token::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
+            Token::PositiveCharGroup(g) => {
                 for ch in g {
                     if ch.check_condition(c) {
                         return true;
@@ -30,7 +32,7 @@ impl CharacterClass {
                 }
                 false
             }
-            CharacterClass::NegativeCharGroup(g) => {
+            Token::NegativeCharGroup(g) => {
                 for ch in g {
                     if ch.check_condition(c) {
                         return false;
@@ -40,174 +42,260 @@ impl CharacterClass {
             }
             // CharacterClass::StartAnchor => is_at_start,
             // CharacterClass::EndAnchor => is_at_end,
-            CharacterClass::Repeat(ch) => ch.check_condition(c),
-            CharacterClass::Optional(ch) => ch.check_condition(c),
-            CharacterClass::Wildcard => true,
+            Token::Repeat(ch) => ch.check_condition(c),
+            Token::Optional(ch) => ch.check_condition(c),
+            Token::Wildcard => true,
             _ => unreachable!(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Token::NegativeCharGroup(g)
+            | Token::PositiveCharGroup(g)
+            | Token::Alternation(g)
+            | Token::CapturingGroup(g) => g.len(),
+            Token::StartAnchor => 0,
+            Token::EndAnchor => 0,
+            _ => 1,
+        }
+    }
+
+    // fn get(&self, i: usize) -> Option<&CharacterClass> {
+    //     match self {
+    //         CharacterClass::NegativeCharGroup(g)
+    //         | CharacterClass::PositiveCharGroup(g)
+    //         | CharacterClass::Alternation(g)
+    //         | CharacterClass::CapturingGroup(g) => g.get(i),
+    //         _ => unimplemented!(),
+    //     }
+    // }
+}
+
+impl IntoIterator for &Token {
+    type Item = Token;
+
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        match self {
+            Token::Alternation(g)
+            | Token::CapturingGroup(g)
+            | Token::PositiveCharGroup(g)
+            | Token::NegativeCharGroup(g) => g.clone().into_iter(),
+            _ => unimplemented!(),
         }
     }
 }
 
-type Rule = Vec<(Option<CharacterClass>, Vec<usize>)>;
+type Rule = Vec<(Option<Token>, Vec<usize>)>;
 type Rules = Vec<Rule>;
 
 struct Nfa {
     rules: Rules,
+    finish_state: usize,
 }
 
 impl Nfa {
     fn new() -> Self {
-        Self { rules: Vec::new() }
+        Self {
+            rules: Vec::new(),
+            finish_state: 0,
+        }
     }
 
-    fn make_rules(&mut self, pattern: Vec<CharacterClass>) {
+    fn make_rules(&mut self, pattern: Vec<Token>) {
         let mut rules = Vec::new();
-        for (i, r) in pattern.iter().enumerate() {
+        let mut i = 0;
+        for r in pattern.iter() {
             match r {
-                CharacterClass::Char(_)
-                | CharacterClass::Digit
-                | CharacterClass::Word
-                | CharacterClass::NegativeCharGroup(_)
-                | CharacterClass::PositiveCharGroup(_)
-                | CharacterClass::EndAnchor
-                | CharacterClass::StartAnchor => {
+                Token::Char(_)
+                | Token::Digit
+                | Token::Word
+                | Token::NegativeCharGroup(_)
+                | Token::PositiveCharGroup(_)
+                | Token::EndAnchor
+                | Token::StartAnchor => {
                     rules.push(vec![(Some(r.clone()), vec![i + 1])]);
                 }
-                CharacterClass::Repeat(_) => {
+                Token::Repeat(_) => {
                     rules.push(vec![(Some(r.clone()), vec![i]), (None, vec![i + 1])]);
                 }
-                CharacterClass::Optional(_) => {
-                    rules.push(vec![(Some(r.clone()), vec![i]), (None, vec![i + 1])]);
+                Token::Optional(_) => {
+                    rules.push(vec![(Some(r.clone()), vec![i + 1]), (None, vec![i + 1])]);
                 }
-                CharacterClass::Wildcard => {
+                Token::Wildcard => {
                     rules.push(vec![(Some(r.clone()), vec![i + 1])]);
                 }
+                Token::CapturingGroup(vec) => {
+                    let total_len: usize = vec.iter().map(|v| v.len()).sum();
+                    let num_of_vec = vec.len();
+                    let mut rs = Vec::new();
+                    let mut j = 1;
+                    let mut states = vec![i + j];
+                    for v in vec {
+                        v.into_iter().for_each(|r| {
+                            rs.push(vec![(Some(r), vec![i + j + 1])]);
+                            j += 1;
+                        });
+                        rs.push(vec![(None, vec![total_len + num_of_vec + i])]);
+                        j += 1;
+                        states.push(j + i);
+                    }
+                    states.pop();
+                    rs.pop();
+                    rules.push(vec![(None, states)]);
+                    rules.extend(rs);
+                    i += total_len + num_of_vec - 1;
+                }
+                _ => (),
             }
+            i += 1;
         }
-        // rules.push(vec![(None, 0)]);
         self.rules = rules;
+        self.finish_state = i;
     }
 
     fn match_pattern(self, mut input_line: &str) -> bool {
         input_line = input_line.trim();
         let chars = input_line.chars();
-        let mut current_states = vec![0; 1];
+        let has_start_anchor = self.has_start_anchor();
+        // let mut current_states = vec![0; 1];
+        let mut current_states = if has_start_anchor {
+            vec![1; 1]
+        } else {
+            vec![0; 1]
+        };
         let len = input_line.len();
         for (i, c) in chars.enumerate() {
-            // println!("------Reading {c}");
-            current_states = match self.epsilon_cloruse(current_states, i == 0, i == len - 1) {
-                Some(current_states) => current_states,
-                None => return true,
-            };
-            if current_states.is_empty() {
+            // println!("---------------\nReading '{c}' at pos {i}");
+            // println!("Current states before epsilon: {current_states:?}");
+            if current_states.is_empty() && !has_start_anchor {
                 current_states = vec![0];
             }
-            // println!("Current states: {current_states:?}");
+            self.epsilon_closure(&mut current_states);
+            // println!("Current states after epsilon: {current_states:?}");
             let mut next_states = Vec::new();
             for j in &current_states {
+                if *j == self.finish_state {
+                    return true;
+                }
                 if j >= &self.rules.len() {
                     // return true;
                     break;
                 }
-                for r in &self.rules[*j] {
-                    let cond = &r.0;
-                    let state = &r.1;
-                    if let Some(cond) = cond {
-                        match cond {
-                            CharacterClass::EndAnchor => {
-                                // if we got in here in a for loop, it means that some character corresponds to
-                                // EndAnchor, if this is a case, then return false.
-                                // if it was really the end of the line, then it won't be accessed through the loop.
-                                return false;
-                            }
-                            CharacterClass::StartAnchor => {
-                                if i == 0 {
-                                    next_states.extend(state);
-                                }
-                            }
-                            _ => {
-                                if cond.check_condition(&c) {
-                                    next_states.extend(state);
-                                }
+                for (cond, state) in &self.rules[*j] {
+                    match cond {
+                        Some(Token::EndAnchor) => {
+                            continue;
+                        }
+                        Some(Token::StartAnchor) => {
+                            continue;
+                        }
+                        Some(cond) => {
+                            if cond.check_condition(&c) {
+                                next_states.extend(state);
                             }
                         }
-                    } else {
-                        next_states.extend(state)
+                        None => continue,
                     }
                 }
             }
             // println!("Next states: {next_states:?}");
             current_states = next_states;
         }
-        current_states = match self.epsilon_cloruse(current_states, false, true) {
-            Some(current_states) => current_states,
-            None => return true,
-        };
-        current_states.contains(&self.rules.len())
+        self.epsilon_closure(&mut current_states);
+        current_states = self.handle_end_anchor(current_states);
+
+        current_states.contains(&self.finish_state)
     }
 
-    fn epsilon_cloruse(
-        &self,
-        mut vec: Vec<usize>,
-        at_start: bool,
-        at_end: bool,
-    ) -> Option<Vec<usize>> {
-        let mut x = vec.clone();
-        // println!("{x:?}");
-        for s in &vec {
-            if *s >= self.rules.len() {
-                return None;
-            }
-            self.rules[*s]
-                .iter()
-                .for_each(|r: &(Option<CharacterClass>, Vec<usize>)| {
-                    let cond = &r.0;
-                    let state = &r.1;
-                    match cond {
-                        None => x.extend(state),
-                        Some(CharacterClass::StartAnchor) if at_start => {
-                            x.extend(state);
-                            let index = x.iter().position(|x| x == s).unwrap();
-                            x.remove(index);
-                        }
-                        Some(CharacterClass::EndAnchor) if at_end => {
-                            x.extend(state);
-                            let index = x.iter().position(|x| x == s).unwrap();
-                            x.remove(index);
-                        }
-                        _ => (),
+    fn epsilon_closure(&self, vec: &mut Vec<usize>) {
+        let mut prev = vec.clone();
+        loop {
+            for s in vec.clone() {
+                if s >= self.rules.len() {
+                    break;
+                }
+                for (cond, state) in self.rules[s].iter() {
+                    if matches!(cond, None) {
+                        vec.extend(state)
                     }
-                });
+                }
+            }
+            // vec.append(&mut x);
+            vec.sort_unstable();
+            vec.dedup();
+            if *vec == prev {
+                break;
+            } else {
+                prev = vec.clone();
+            }
         }
-        // vec.append(&mut x);
-        vec = x;
-        vec.sort_unstable();
-        vec.dedup();
-        Some(vec)
+    }
+
+    fn has_start_anchor(&self) -> bool {
+        if let Some(rules) = self.rules.get(0) {
+            for (condition, _) in rules {
+                if matches!(condition, Some(Token::StartAnchor)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn handle_end_anchor(&self, states: Vec<usize>) -> Vec<usize> {
+        let mut final_states = Vec::new();
+
+        for &state in &states {
+            if state >= self.rules.len() {
+                final_states.push(state);
+                continue;
+            }
+
+            for (condition, next_state_list) in &self.rules[state] {
+                if matches!(condition, Some(Token::EndAnchor)) {
+                    final_states.extend(next_state_list);
+                }
+            }
+
+            let has_end_anchor = self.rules[state]
+                .iter()
+                .any(|(cond, _)| matches!(cond, Some(Token::EndAnchor)));
+            if !has_end_anchor {
+                final_states.push(state);
+            }
+        }
+        final_states
     }
 }
 
-fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
+fn parse_pattern(pattern: &str) -> Vec<Token> {
     let iter = pattern.chars();
     let chars: Vec<char> = iter.collect();
     let mut classes_vec = Vec::new();
     let mut group = Vec::new();
+    let mut alternation_group = Vec::new();
+    let mut capturing_group = Vec::new();
     let mut prev: char = '\0';
     let mut in_group = false;
     let mut is_negative_group = false;
+    let mut in_capturing_group = false;
+    let mut in_alternation = false;
 
     for c in chars {
         let mut ch;
         if prev == '\\' {
             match c {
                 'd' => {
-                    ch = CharacterClass::Digit;
+                    ch = Token::Digit;
                 }
                 'w' => {
-                    ch = CharacterClass::Word;
+                    ch = Token::Word;
                 }
-                '\\' | '[' | ']' | '^' | '$' | '+' | '*' | '?' | '.' => {
-                    ch = CharacterClass::Char(c);
+                '\\' | '[' | ']' | '^' | '$' | '+' | '*' | '?' | '.' | '(' | ')' | '|' => {
+                    ch = Token::Char(c);
                 }
                 _ => panic!("Unhandled character class: {}", c),
             }
@@ -229,9 +317,9 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
             ']' => {
                 in_group = false;
                 ch = if is_negative_group {
-                    CharacterClass::NegativeCharGroup(group.clone())
+                    Token::NegativeCharGroup(group.clone())
                 } else {
-                    CharacterClass::PositiveCharGroup(group.clone())
+                    Token::PositiveCharGroup(group.clone())
                 };
                 group.clear();
             }
@@ -241,32 +329,58 @@ fn parse_pattern(pattern: &str) -> Vec<CharacterClass> {
                 continue;
             }
             '^' => {
-                ch = CharacterClass::StartAnchor;
+                ch = Token::StartAnchor;
             }
             '$' => {
-                ch = CharacterClass::EndAnchor;
+                ch = Token::EndAnchor;
             }
             '+' => {
                 ch = classes_vec.last().unwrap().clone();
-                ch = CharacterClass::Repeat(Box::new(ch));
+                ch = Token::Repeat(Box::new(ch));
             }
             '*' => {
                 ch = classes_vec.pop().unwrap();
-                ch = CharacterClass::Repeat(Box::new(ch));
+                ch = Token::Repeat(Box::new(ch));
             }
             '?' => {
                 ch = classes_vec.pop().unwrap().clone();
-                ch = CharacterClass::Optional(Box::new(ch));
+                ch = Token::Optional(Box::new(ch));
             }
             '.' => {
-                ch = CharacterClass::Wildcard;
+                ch = Token::Wildcard;
+            }
+            '(' => {
+                in_capturing_group = true;
+                in_alternation = true;
+                continue;
+            }
+            ')' => {
+                in_capturing_group = false;
+                in_alternation = false;
+                capturing_group.push(Token::Alternation(alternation_group.clone()));
+                alternation_group.clear();
+                ch = Token::CapturingGroup(capturing_group.clone());
+                capturing_group.clear();
+            }
+            '|' => {
+                capturing_group.push(Token::Alternation(alternation_group.clone()));
+                alternation_group.clear();
+                continue;
             }
             _ => {
-                ch = CharacterClass::Char(c);
+                ch = Token::Char(c);
             }
         }
         if in_group {
             group.push(ch);
+            continue;
+        }
+        if in_alternation {
+            alternation_group.push(ch);
+            continue;
+        };
+        if in_capturing_group {
+            capturing_group.push(ch);
             continue;
         }
         prev = c;
