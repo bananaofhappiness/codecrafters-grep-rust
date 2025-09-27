@@ -1,6 +1,9 @@
-use std::env;
-use std::io;
-use std::process;
+use std::{
+    env,
+    fs::File,
+    io::{self, BufRead, BufReader},
+    process,
+};
 
 #[derive(Debug, Clone)]
 enum Token {
@@ -156,7 +159,7 @@ impl Nfa {
         self.finish_state = i;
     }
 
-    fn match_pattern(self, mut input_line: &str) -> bool {
+    fn match_pattern(&self, mut input_line: &str) -> bool {
         input_line = input_line.trim();
         let chars = input_line.chars();
         let has_start_anchor = self.has_start_anchor();
@@ -166,8 +169,8 @@ impl Nfa {
         } else {
             vec![0; 1]
         };
-        let len = input_line.len();
-        for (i, c) in chars.enumerate() {
+        let _len = input_line.len();
+        for (_i, c) in chars.enumerate() {
             // println!("---------------\nReading '{c}' at pos {i}");
             // println!("Current states before epsilon: {current_states:?}");
             if current_states.is_empty() && !has_start_anchor {
@@ -396,17 +399,37 @@ fn main() {
     }
 
     let pattern = env::args().nth(2).unwrap();
-    // let mut input_line = '\n'.to_string();
-    let mut input_line = String::new();
-
-    io::stdin().read_line(&mut input_line).unwrap();
 
     let pattern = parse_pattern(&pattern);
     let mut nfa = Nfa::new();
     nfa.make_rules(pattern);
     // println!("{:?}", nfa.rules);
-    if nfa.match_pattern(&input_line) {
-        process::exit(0)
+    match env::args().nth(3) {
+        Some(path) => {
+            let mut matched_lines = Vec::new();
+            let file = File::open(path).unwrap();
+            let reader = BufReader::new(file);
+            for line in reader.lines() {
+                let line = line.unwrap();
+                if nfa.match_pattern(&line) {
+                    matched_lines.push(line);
+                }
+            }
+            if matched_lines.is_empty() {
+                process::exit(1)
+            }
+            for line in matched_lines {
+                println!("{line}");
+            }
+            process::exit(0)
+        }
+        None => {
+            let mut input_line = String::new();
+            io::stdin().read_line(&mut input_line).unwrap();
+            if nfa.match_pattern(&input_line) {
+                process::exit(0)
+            }
+            process::exit(1)
+        }
     }
-    process::exit(1)
 }
