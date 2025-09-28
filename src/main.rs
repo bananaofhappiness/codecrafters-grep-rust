@@ -5,6 +5,8 @@ use std::{
     process,
 };
 
+use rayon::prelude::*;
+
 #[derive(Debug, Clone)]
 enum Token {
     Digit,
@@ -393,43 +395,48 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
 }
 
 fn main() {
-    if env::args().nth(1).unwrap() != "-E" {
+    let mut args = env::args();
+    args.next();
+    if args.next().unwrap() != "-E" {
         println!("Expected first argument to be '-E'");
         process::exit(1);
     }
 
-    let pattern = env::args().nth(2).unwrap();
+    let pattern = args.next().unwrap();
 
     let pattern = parse_pattern(&pattern);
     let mut nfa = Nfa::new();
     nfa.make_rules(pattern);
     // println!("{:?}", nfa.rules);
-    match env::args().nth(3) {
-        Some(path) => {
-            let mut matched_lines = Vec::new();
-            let file = File::open(path).unwrap();
-            let reader = BufReader::new(file);
-            for line in reader.lines() {
-                let line = line.unwrap();
-                if nfa.match_pattern(&line) {
-                    matched_lines.push(line);
-                }
-            }
-            if matched_lines.is_empty() {
-                process::exit(1)
-            }
-            for line in matched_lines {
-                println!("{line}");
-            }
+    let mut paths: Vec<String> = Vec::new();
+    while let Some(path) = args.next() {
+        paths.push(path);
+    }
+    if paths.is_empty() {
+        let mut input_line = String::new();
+        io::stdin().read_line(&mut input_line).unwrap();
+        if nfa.match_pattern(&input_line) {
             process::exit(0)
         }
-        None => {
-            let mut input_line = String::new();
-            io::stdin().read_line(&mut input_line).unwrap();
-            if nfa.match_pattern(&input_line) {
-                process::exit(0)
+        process::exit(1)
+    }
+    let mut matched_lines: Vec<String> = Vec::new();
+    for path in paths.as_parallel_slice() {
+        let file = File::open(&path).unwrap();
+        let reader = BufReader::new(file);
+        for line in reader.lines() {
+            let mut line = line.unwrap();
+            if nfa.match_pattern(&line) {
+                line = format!("{path}:{line}");
+                matched_lines.push(line);
             }
-            process::exit(1)
         }
     }
+    if matched_lines.is_empty() {
+        process::exit(1)
+    }
+    for line in matched_lines {
+        println!("{line}");
+    }
+    process::exit(0)
 }
