@@ -2,10 +2,12 @@ use std::{
     env,
     fs::File,
     io::{self, BufRead, BufReader},
+    path::PathBuf,
     process,
 };
 
 use rayon::prelude::*;
+use walkdir::WalkDir;
 
 #[derive(Debug, Clone)]
 enum Token {
@@ -395,9 +397,17 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
 }
 
 fn main() {
+    let mut recursive = false;
     let mut args = env::args();
     args.next();
-    if args.next().unwrap() != "-E" {
+    let arg = args.next().unwrap();
+    if arg == "-r" {
+        if args.next().unwrap() != "-E" {
+            println!("Expected second argument to be '-E'");
+            process::exit(1);
+        }
+        recursive = true;
+    } else if arg != "-E" {
         println!("Expected first argument to be '-E'");
         process::exit(1);
     }
@@ -413,6 +423,10 @@ fn main() {
         paths.push(path);
     }
     if paths.is_empty() {
+        if recursive {
+            println!("Expected directory");
+            process::exit(1);
+        }
         let mut input_line = String::new();
         io::stdin().read_line(&mut input_line).unwrap();
         if nfa.match_pattern(&input_line) {
@@ -421,7 +435,27 @@ fn main() {
         process::exit(1)
     }
     let mut matched_lines: Vec<String> = Vec::new();
-    if paths.len() == 1 {
+
+    if recursive {
+        let entries: Vec<PathBuf> = WalkDir::new(&paths[0])
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.into_path())
+            .collect();
+        for path in entries.as_parallel_slice() {
+            let file = File::open(&path).unwrap();
+            let reader = BufReader::new(file);
+            for line in reader.lines() {
+                let mut line = line.unwrap();
+                if nfa.match_pattern(&line) {
+                    let path = path.display();
+                    line = format!("{path}:{line}");
+                    matched_lines.push(line);
+                }
+            }
+        }
+    } else if paths.len() == 1 {
         let file = File::open(&paths[0]).unwrap();
         let reader = BufReader::new(file);
         for line in reader.lines() {
