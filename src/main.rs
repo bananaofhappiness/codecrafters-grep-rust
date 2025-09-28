@@ -421,14 +421,26 @@ fn main() {
         process::exit(1)
     }
     let mut matched_lines: Vec<String> = Vec::new();
-    for path in paths.as_parallel_slice() {
-        let file = File::open(&path).unwrap();
+    if paths.len() == 1 {
+        let file = File::open(&paths[0]).unwrap();
         let reader = BufReader::new(file);
         for line in reader.lines() {
             let mut line = line.unwrap();
             if nfa.match_pattern(&line) {
-                line = format!("{path}:{line}");
+                line = format!("{line}");
                 matched_lines.push(line);
+            }
+        }
+    } else {
+        for path in paths.as_parallel_slice() {
+            let file = File::open(&path).unwrap();
+            let reader = BufReader::new(file);
+            for line in reader.lines() {
+                let mut line = line.unwrap();
+                if nfa.match_pattern(&line) {
+                    line = format!("{path}:{line}");
+                    matched_lines.push(line);
+                }
             }
         }
     }
