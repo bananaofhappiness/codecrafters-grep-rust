@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     env,
     fs::File,
     io::{self, BufRead, BufReader},
@@ -23,6 +24,9 @@ enum Token {
     Wildcard,
     Alternation(Vec<Token>),
     CapturingGroup(Vec<Token>),
+    Backreference(usize),
+    StartOfCapturingGroup,
+    EndOfCapturingGroup(usize),
 }
 
 impl Token {
@@ -33,9 +37,7 @@ impl Token {
             Token::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
             Token::PositiveCharGroup(g) => {
                 for ch in g {
-                    if ch.check_condition(c) {
-                        return true;
-                    }
+                    if ch.check_condition(c) {}
                 }
                 false
             }
@@ -101,6 +103,7 @@ type Rules = Vec<Rule>;
 struct Nfa {
     rules: Rules,
     finish_state: usize,
+    backreferences: HashMap<usize, String>,
 }
 
 impl Nfa {
@@ -108,6 +111,7 @@ impl Nfa {
         Self {
             rules: Vec::new(),
             finish_state: 0,
+            backreferences: HashMap::new(),
         }
     }
 
@@ -141,6 +145,9 @@ impl Nfa {
                     let mut j = 1;
                     let mut states = vec![i + j];
                     for v in vec {
+                        let iter = v.into_iter();
+                        let r = Token::StartOfCapturingGroup(iter.next());
+                        rs.push(vec![Some(r), vec![i + j + 1]]);
                         v.into_iter().for_each(|r| {
                             rs.push(vec![(Some(r), vec![i + j + 1])]);
                             j += 1;
@@ -155,6 +162,12 @@ impl Nfa {
                     rules.extend(rs);
                     i += total_len + num_of_vec - 1;
                 }
+                Token::StartOfCapturingGroup => {
+                    rules.push(vec![(None, vec![i + 1])]);
+                }
+                Token::EndOfCapturingGroup(i) => {
+                    rules.push(vec![(None, vec![i + 1])]);
+                }
                 _ => (),
             }
             i += 1;
@@ -167,14 +180,14 @@ impl Nfa {
         input_line = input_line.trim();
         let chars = input_line.chars();
         let has_start_anchor = self.has_start_anchor();
-        // let mut current_states = vec![0; 1];
+        let mut reference_string = String::new();
         let mut current_states = if has_start_anchor {
             vec![1; 1]
         } else {
             vec![0; 1]
         };
         let _len = input_line.len();
-        for (_i, c) in chars.enumerate() {
+        for c in chars {
             // println!("---------------\nReading '{c}' at pos {i}");
             // println!("Current states before epsilon: {current_states:?}");
             if current_states.is_empty() && !has_start_anchor {
@@ -199,6 +212,10 @@ impl Nfa {
                         Some(Token::StartAnchor) => {
                             continue;
                         }
+                        Some(Token::StartOfCapturingGroup) => {
+                            reference_string += &c.to_string();
+                        }
+                        Some(Token::EndOfCapturingGroup(i)) => re,
                         Some(cond) => {
                             if cond.check_condition(&c) {
                                 next_states.extend(state);
@@ -281,7 +298,7 @@ impl Nfa {
 fn parse_pattern(pattern: &str) -> Vec<Token> {
     let iter = pattern.chars();
     let chars: Vec<char> = iter.collect();
-    let mut classes_vec = Vec::new();
+    let mut tokens = Vec::new();
     let mut group = Vec::new();
     let mut alternation_group = Vec::new();
     let mut capturing_group = Vec::new();
@@ -290,11 +307,26 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
     let mut is_negative_group = false;
     let mut in_capturing_group = false;
     let mut in_alternation = false;
+    let mut in_backreference = false;
+    let mut backreference = String::new();
+    let mut references = Vec::new();
+    let mut reference = 1;
 
     for c in chars {
         let mut ch;
         if prev == '\\' {
             match c {
+                ' ' if in_backreference => {
+                    in_backreference = false;
+                    let num = backreference.parse().unwrap();
+                    tokens.push(Token::Char(c));
+                    ch = Token::Backreference(num);
+                }
+                _ if c.is_digit(10) => {
+                    in_backreference = true;
+                    backreference += &c.to_string();
+                    continue;
+                }
                 'd' => {
                     ch = Token::Digit;
                 }
@@ -307,7 +339,7 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
                 _ => panic!("Unhandled character class: {}", c),
             }
             prev = c;
-            classes_vec.push(ch);
+            tokens.push(ch);
             continue;
         }
         match c {
@@ -342,15 +374,15 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
                 ch = Token::EndAnchor;
             }
             '+' => {
-                ch = classes_vec.last().unwrap().clone();
+                ch = tokens.last().unwrap().clone();
                 ch = Token::Repeat(Box::new(ch));
             }
             '*' => {
-                ch = classes_vec.pop().unwrap();
+                ch = tokens.pop().unwrap();
                 ch = Token::Repeat(Box::new(ch));
             }
             '?' => {
-                ch = classes_vec.pop().unwrap().clone();
+                ch = tokens.pop().unwrap().clone();
                 ch = Token::Optional(Box::new(ch));
             }
             '.' => {
@@ -359,6 +391,9 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
             '(' => {
                 in_capturing_group = true;
                 in_alternation = true;
+                references.push(reference);
+                reference += 1;
+                tokens.push(Token::StartOfCapturingGroup);
                 continue;
             }
             ')' => {
@@ -368,6 +403,7 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
                 alternation_group.clear();
                 ch = Token::CapturingGroup(capturing_group.clone());
                 capturing_group.clear();
+                tokens.push(Token::EndOfCapturingGroup(reference));
             }
             '|' => {
                 capturing_group.push(Token::Alternation(alternation_group.clone()));
@@ -391,9 +427,9 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
             continue;
         }
         prev = c;
-        classes_vec.push(ch);
+        tokens.push(ch);
     }
-    classes_vec
+    tokens
 }
 
 fn main() {
