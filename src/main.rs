@@ -25,8 +25,8 @@ enum Token {
     Alternation(Vec<Token>),
     CapturingGroup(Vec<Token>),
     Backreference(usize),
-    StartOfCapturingGroup,
-    EndOfCapturingGroup(usize),
+    StartOfCapturingGroup(usize),
+    EndOfCapturingGroup,
 }
 
 impl Token {
@@ -37,7 +37,9 @@ impl Token {
             Token::Word => matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'),
             Token::PositiveCharGroup(g) => {
                 for ch in g {
-                    if ch.check_condition(c) {}
+                    if ch.check_condition(c) {
+                        return true;
+                    }
                 }
                 false
             }
@@ -104,6 +106,7 @@ struct Nfa {
     rules: Rules,
     finish_state: usize,
     backreferences: HashMap<usize, String>,
+    references: Vec<usize>,
 }
 
 impl Nfa {
@@ -112,31 +115,34 @@ impl Nfa {
             rules: Vec::new(),
             finish_state: 0,
             backreferences: HashMap::new(),
+            references: Vec::new(),
         }
     }
 
     fn make_rules(&mut self, pattern: Vec<Token>) {
+        println!("{pattern:?}");
         let mut rules = Vec::new();
         let mut i = 0;
         for r in pattern.iter() {
             match r {
-                Token::Char(_)
-                | Token::Digit
-                | Token::Word
-                | Token::NegativeCharGroup(_)
-                | Token::PositiveCharGroup(_)
-                | Token::EndAnchor
-                | Token::StartAnchor => {
-                    rules.push(vec![(Some(r.clone()), vec![i + 1])]);
-                }
+                // Token::Char(_)
+                // | Token::Digit
+                // | Token::Word
+                // | Token::NegativeCharGroup(_)
+                // | Token::PositiveCharGroup(_)
+                // | Token::EndAnchor
+                // | Token::StartAnchor
+                // | Token::Backreference(_)
+                // | Token::Wildcard
+                // | Token::EndOfCapturingGroup
+                // | Token::StartOfCapturingGroup(_) => {
+                //     rules.push(vec![(Some(r.clone()), vec![i + 1])]);
+                // }
                 Token::Repeat(_) => {
                     rules.push(vec![(Some(r.clone()), vec![i]), (None, vec![i + 1])]);
                 }
                 Token::Optional(_) => {
                     rules.push(vec![(Some(r.clone()), vec![i + 1]), (None, vec![i + 1])]);
-                }
-                Token::Wildcard => {
-                    rules.push(vec![(Some(r.clone()), vec![i + 1])]);
                 }
                 Token::CapturingGroup(vec) => {
                     let total_len: usize = vec.iter().map(|v| v.len()).sum();
@@ -145,11 +151,19 @@ impl Nfa {
                     let mut j = 1;
                     let mut states = vec![i + j];
                     for v in vec {
-                        let iter = v.into_iter();
-                        let r = Token::StartOfCapturingGroup(iter.next());
-                        rs.push(vec![Some(r), vec![i + j + 1]]);
                         v.into_iter().for_each(|r| {
-                            rs.push(vec![(Some(r), vec![i + j + 1])]);
+                            match r {
+                                Token::Repeat(_) => {
+                                    rs.push(vec![(Some(r.clone()), vec![i]), (None, vec![i + 1])]);
+                                }
+                                Token::Optional(_) => {
+                                    rs.push(vec![
+                                        (Some(r.clone()), vec![i + 1]),
+                                        (None, vec![i + 1]),
+                                    ]);
+                                }
+                                _ => rs.push(vec![(Some(r), vec![i + j + 1])]),
+                            }
                             j += 1;
                         });
                         rs.push(vec![(None, vec![total_len + num_of_vec + i])]);
@@ -162,13 +176,7 @@ impl Nfa {
                     rules.extend(rs);
                     i += total_len + num_of_vec - 1;
                 }
-                Token::StartOfCapturingGroup => {
-                    rules.push(vec![(None, vec![i + 1])]);
-                }
-                Token::EndOfCapturingGroup(i) => {
-                    rules.push(vec![(None, vec![i + 1])]);
-                }
-                _ => (),
+                _ => rules.push(vec![(Some(r.clone()), vec![i + 1])]),
             }
             i += 1;
         }
@@ -176,25 +184,52 @@ impl Nfa {
         self.finish_state = i;
     }
 
-    fn match_pattern(&self, mut input_line: &str) -> bool {
+    fn match_pattern(&mut self, mut input_line: &str) -> bool {
         input_line = input_line.trim();
         let chars = input_line.chars();
         let has_start_anchor = self.has_start_anchor();
+        let mut in_capturing_group = false;
+        let mut in_backreference = false;
         let mut reference_string = String::new();
+        let mut backreference_index = 0;
+        let mut string_index = 0;
         let mut current_states = if has_start_anchor {
             vec![1; 1]
         } else {
             vec![0; 1]
         };
         let _len = input_line.len();
-        for c in chars {
-            // println!("---------------\nReading '{c}' at pos {i}");
-            // println!("Current states before epsilon: {current_states:?}");
+        'char: for c in chars {
+            println!("---------------\nReading '{c}'");
+            println!("Current states before epsilon: {current_states:?}");
+            if in_backreference {
+                let string = self
+                    .backreferences
+                    .get(&backreference_index)
+                    .unwrap()
+                    .clone();
+                match string.chars().nth(string_index) {
+                    Some(ch) if ch == c => {
+                        string_index += 1;
+                        continue;
+                    }
+                    Some(ch) if ch != c => {
+                        return false;
+                    }
+                    None => {
+                        string_index = 0;
+                    }
+                    Some(_) => unreachable!(),
+                }
+            }
             if current_states.is_empty() && !has_start_anchor {
                 current_states = vec![0];
             }
-            self.epsilon_closure(&mut current_states);
-            // println!("Current states after epsilon: {current_states:?}");
+            if in_capturing_group {
+                reference_string += &c.to_string();
+            }
+            self.epsilon_closure(&mut current_states, &mut reference_string);
+            println!("Current states after epsilon: {current_states:?}");
             let mut next_states = Vec::new();
             for j in &current_states {
                 if *j == self.finish_state {
@@ -212,11 +247,40 @@ impl Nfa {
                         Some(Token::StartAnchor) => {
                             continue;
                         }
-                        Some(Token::StartOfCapturingGroup) => {
+                        Some(Token::StartOfCapturingGroup(_)) => {
+                            in_capturing_group = true;
+
                             reference_string += &c.to_string();
+                            continue;
                         }
-                        Some(Token::EndOfCapturingGroup(i)) => re,
+                        Some(Token::EndOfCapturingGroup) => {
+                            in_capturing_group = false;
+                            continue;
+                        }
+                        Some(Token::Backreference(num)) => {
+                            in_backreference = true;
+                            backreference_index = *num;
+                            let map = &self.backreferences;
+                            let string = map.get(&backreference_index).unwrap();
+                            match string.chars().nth(string_index) {
+                                Some(ch) if ch == c => {
+                                    println!("{c} == {ch}");
+                                    string_index += 1;
+                                    continue 'char;
+                                }
+                                Some(ch) if ch != c => {
+                                    println!("{c} != {ch}");
+                                    return false;
+                                }
+                                None => {
+                                    println!("None!");
+                                }
+                                Some(_) => unreachable!(),
+                            }
+                            continue;
+                        }
                         Some(cond) => {
+                            println!("here");
                             if cond.check_condition(&c) {
                                 next_states.extend(state);
                             }
@@ -225,16 +289,16 @@ impl Nfa {
                     }
                 }
             }
-            // println!("Next states: {next_states:?}");
+            println!("Next states: {next_states:?}");
             current_states = next_states;
         }
-        self.epsilon_closure(&mut current_states);
+        self.epsilon_closure(&mut current_states, &mut reference_string);
         current_states = self.handle_end_anchor(current_states);
 
         current_states.contains(&self.finish_state)
     }
 
-    fn epsilon_closure(&self, vec: &mut Vec<usize>) {
+    fn epsilon_closure(&mut self, vec: &mut Vec<usize>, reference_string: &mut String) {
         let mut prev = vec.clone();
         loop {
             for s in vec.clone() {
@@ -242,8 +306,31 @@ impl Nfa {
                     break;
                 }
                 for (cond, state) in self.rules[s].iter() {
-                    if matches!(cond, None) {
-                        vec.extend(state)
+                    match cond {
+                        None => vec.extend(state),
+                        Some(Token::StartOfCapturingGroup(reference)) => {
+                            self.references.push(*reference);
+                            vec.extend(state);
+                        }
+                        Some(Token::EndOfCapturingGroup) => {
+                            vec.extend(state);
+                            let index = self.references.last().unwrap();
+                            let x = self.backreferences.get(&index);
+                            match x {
+                                Some(_) => continue,
+                                None => {
+                                    reference_string.pop();
+                                    self.backreferences
+                                        .insert(*index, reference_string.to_owned());
+                                    self.references.pop();
+                                    reference_string.clear();
+                                }
+                            }
+                        }
+                        Some(Token::Backreference(_)) => {
+                            vec.extend(state);
+                        }
+                        _ => (),
                     }
                 }
             }
@@ -300,8 +387,8 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
     let chars: Vec<char> = iter.collect();
     let mut tokens = Vec::new();
     let mut group = Vec::new();
-    let mut alternation_group = Vec::new();
-    let mut capturing_group = Vec::new();
+    let mut alternation_group: Vec<Token> = Vec::new();
+    let mut capturing_group: Vec<Token> = Vec::new();
     let mut prev: char = '\0';
     let mut in_group = false;
     let mut is_negative_group = false;
@@ -316,11 +403,15 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
         let mut ch;
         if prev == '\\' {
             match c {
-                ' ' if in_backreference => {
+                c if in_backreference && !c.is_digit(10) => {
                     in_backreference = false;
                     let num = backreference.parse().unwrap();
-                    tokens.push(Token::Char(c));
-                    ch = Token::Backreference(num);
+                    tokens.push(Token::Backreference(num));
+                    if c == '\\' {
+                        prev = c;
+                        continue;
+                    }
+                    ch = Token::Char(c);
                 }
                 _ if c.is_digit(10) => {
                     in_backreference = true;
@@ -338,96 +429,113 @@ fn parse_pattern(pattern: &str) -> Vec<Token> {
                 }
                 _ => panic!("Unhandled character class: {}", c),
             }
-            prev = c;
-            tokens.push(ch);
-            continue;
-        }
-        match c {
-            '\\' => {
-                prev = c;
-                continue;
-            }
-            '[' => {
-                in_group = true;
-                is_negative_group = false;
-                prev = c;
-                continue;
-            }
-            ']' => {
-                in_group = false;
-                ch = if is_negative_group {
-                    Token::NegativeCharGroup(group.clone())
-                } else {
-                    Token::PositiveCharGroup(group.clone())
-                };
-                group.clear();
-            }
-            '^' if in_group && prev == '[' => {
-                is_negative_group = true;
-                prev = c;
-                continue;
-            }
-            '^' => {
-                ch = Token::StartAnchor;
-            }
-            '$' => {
-                ch = Token::EndAnchor;
-            }
-            '+' => {
-                ch = tokens.last().unwrap().clone();
-                ch = Token::Repeat(Box::new(ch));
-            }
-            '*' => {
-                ch = tokens.pop().unwrap();
-                ch = Token::Repeat(Box::new(ch));
-            }
-            '?' => {
-                ch = tokens.pop().unwrap().clone();
-                ch = Token::Optional(Box::new(ch));
-            }
-            '.' => {
-                ch = Token::Wildcard;
-            }
-            '(' => {
-                in_capturing_group = true;
-                in_alternation = true;
-                references.push(reference);
-                reference += 1;
-                tokens.push(Token::StartOfCapturingGroup);
-                continue;
-            }
-            ')' => {
-                in_capturing_group = false;
-                in_alternation = false;
-                capturing_group.push(Token::Alternation(alternation_group.clone()));
-                alternation_group.clear();
-                ch = Token::CapturingGroup(capturing_group.clone());
-                capturing_group.clear();
-                tokens.push(Token::EndOfCapturingGroup(reference));
-            }
-            '|' => {
-                capturing_group.push(Token::Alternation(alternation_group.clone()));
-                alternation_group.clear();
-                continue;
-            }
-            _ => {
-                ch = Token::Char(c);
+        } else {
+            match c {
+                '\\' => {
+                    prev = c;
+                    continue;
+                }
+                '[' => {
+                    in_group = true;
+                    is_negative_group = false;
+                    prev = c;
+                    continue;
+                }
+                ']' => {
+                    in_group = false;
+                    ch = if is_negative_group {
+                        Token::NegativeCharGroup(group.clone())
+                    } else {
+                        Token::PositiveCharGroup(group.clone())
+                    };
+                    group.clear();
+                }
+                '^' if in_group && prev == '[' => {
+                    is_negative_group = true;
+                    prev = c;
+                    continue;
+                }
+                '^' => {
+                    ch = Token::StartAnchor;
+                }
+                '$' => {
+                    ch = Token::EndAnchor;
+                }
+                '+' => {
+                    if in_alternation {
+                        ch = alternation_group.last().unwrap().clone();
+                    } else if in_capturing_group {
+                        ch = capturing_group.last().unwrap().clone();
+                    } else {
+                        ch = tokens.last().unwrap().clone();
+                    }
+                    ch = Token::Repeat(Box::new(ch));
+                }
+                '*' => {
+                    if in_alternation {
+                        ch = alternation_group.pop().unwrap();
+                    } else if in_capturing_group {
+                        ch = capturing_group.pop().unwrap();
+                    } else {
+                        ch = tokens.pop().unwrap();
+                    }
+                    ch = Token::Repeat(Box::new(ch));
+                }
+                '?' => {
+                    ch = tokens.pop().unwrap().clone();
+                    ch = Token::Optional(Box::new(ch));
+                }
+                '.' => {
+                    ch = Token::Wildcard;
+                }
+                '(' => {
+                    in_capturing_group = true;
+                    in_alternation = true;
+                    references.push(reference);
+                    tokens.push(Token::StartOfCapturingGroup(reference));
+                    reference += 1;
+                    continue;
+                }
+                ')' => {
+                    in_capturing_group = false;
+                    in_alternation = false;
+                    capturing_group.push(Token::Alternation(alternation_group.clone()));
+                    alternation_group.clear();
+                    tokens.push(Token::CapturingGroup(capturing_group.clone()));
+                    capturing_group.clear();
+                    ch = Token::EndOfCapturingGroup;
+                }
+                '|' => {
+                    capturing_group.push(Token::Alternation(alternation_group.clone()));
+                    alternation_group.clear();
+                    continue;
+                }
+                _ => {
+                    ch = Token::Char(c);
+                }
             }
         }
         if in_group {
             group.push(ch);
+            prev = c;
             continue;
         }
         if in_alternation {
             alternation_group.push(ch);
+            prev = c;
             continue;
         };
         if in_capturing_group {
             capturing_group.push(ch);
+            prev = c;
             continue;
         }
         prev = c;
         tokens.push(ch);
+    }
+    if in_backreference {
+        let num = backreference.parse().unwrap();
+        tokens.push(Token::Backreference(num));
     }
     tokens
 }
@@ -453,7 +561,7 @@ fn main() {
     let pattern = parse_pattern(&pattern);
     let mut nfa = Nfa::new();
     nfa.make_rules(pattern);
-    // println!("{:?}", nfa.rules);
+    println!("{:?}", nfa.rules);
     let mut paths: Vec<String> = Vec::new();
     while let Some(path) = args.next() {
         paths.push(path);
